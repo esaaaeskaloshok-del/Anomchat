@@ -12,15 +12,5 @@ dependencies:
   image_picker: ^1.0.7
   shared_preferences: ^2.2.2
 
-dev_dependencies:
-  flutter_launcher_icons: ^0.13.1
-
-flutter_launcher_icons:
-  android: true
-  ios: false
-  image_path: "icon.png"
-
 flutter:
   uses-material-design: true
-  assets:
-    - icon.png
