@@ -1,17 +1,50 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const AnomChatApp());
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await ChatStyle.load();
+  runApp(const AnomChatApp());
+}
 
 class ChatStyle {
   static double fontSize = 15.0;
   static double radius = 14.0;
-  static Color myBubble = const Color(0xFF2B5278);
-  static Color chatBg = const Color(0xFF0E1621);
-  static Color accent = const Color(0xFF6AB2F2);
+  static int themeIndex = 0;
   static bool sendByEnter = false;
   static bool animations = true;
+
+  static final List<Map<String, dynamic>> themes = [
+    {'name': 'Классика', 'bubble': 0xFF2B5278, 'bg': 0xFF0E1621, 'accent': 0xFF6AB2F2},
+    {'name': 'Графит', 'bubble': 0xFF3A3F47, 'bg': 0xFF121417, 'accent': 0xFF90CAF9},
+    {'name': 'Изумруд', 'bubble': 0xFF1E5641, 'bg': 0xFF0B1914, 'accent': 0xFF4ADE80},
+    {'name': 'Индиго', 'bubble': 0xFF433878, 'bg': 0xFF13111C, 'accent': 0xFFA78BFA},
+  ];
+
+  static Color get myBubble => Color(themes[themeIndex]['bubble']);
+  static Color get chatBg => Color(themes[themeIndex]['bg']);
+  static Color get accent => Color(themes[themeIndex]['accent']);
+
+  static Future<void> load() async {
+    final p = await SharedPreferences.getInstance();
+    fontSize = p.getDouble('fontSize') ?? 15.0;
+    radius = p.getDouble('radius') ?? 14.0;
+    themeIndex = p.getInt('themeIndex') ?? 0;
+    sendByEnter = p.getBool('sendByEnter') ?? false;
+    animations = p.getBool('animations') ?? true;
+  }
+
+  static Future<void> save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setDouble('fontSize', fontSize);
+    await p.setDouble('radius', radius);
+    await p.setInt('themeIndex', themeIndex);
+    await p.setBool('sendByEnter', sendByEnter);
+    await p.setBool('animations', animations);
+  }
 }
 
 class AnomChatApp extends StatelessWidget {
@@ -36,7 +69,19 @@ class ChatSession {
   bool isSaved;
   bool isPinned;
   int unread;
+
   ChatSession({required this.id, required this.name, required this.messages, this.isSaved = false, this.isPinned = false, this.unread = 0});
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'messages': messages, 'isSaved': isSaved, 'isPinned': isPinned, 'unread': unread};
+
+  factory ChatSession.fromJson(Map<String, dynamic> j) => ChatSession(
+    id: j['id'],
+    name: j['name'],
+    messages: List<Map<String, dynamic>>.from(j['messages']),
+    isSaved: j['isSaved'] ?? true,
+    isPinned: j['isPinned'] ?? false,
+    unread: j['unread'] ?? 0,
+  );
 }
 
 class MainNavigation extends StatefulWidget {
@@ -48,23 +93,54 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation> {
   int _tabIndex = 1;
   String _userNick = 'Аноним';
-  Color _avatarColor = const Color(0xFF5288C1);
-  File? _avatarImage;
+  int _avatarColorVal = 0xFF5288C1;
+  String? _avatarPath;
   String _gender = 'Любой';
   String _age = 'Любой';
+  List<ChatSession> savedChats = [];
 
-  final List<ChatSession> savedChats = [
-    ChatSession(
-      id: 'welcome',
-      name: 'AnomChat',
-      isSaved: true,
-      isPinned: true,
-      unread: 1,
-      messages: [
-        {'text': 'Добро пожаловать в AnomChat! Откройте «Настройки», чтобы настроить вид чатов как в Telegram.', 'isMe': false, 'time': '20:05'},
-      ],
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    final p = await SharedPreferences.getInstance();
+    setState(() {
+      _userNick = p.getString('userNick') ?? 'Аноним';
+      _avatarColorVal = p.getInt('avatarColor') ?? 0xFF5288C1;
+      _avatarPath = p.getString('avatarPath');
+      final rawChats = p.getString('savedChats');
+      if (rawChats != null) {
+        final List decoded = jsonDecode(rawChats);
+        savedChats = decoded.map((e) => ChatSession.fromJson(e)).toList();
+      } else {
+        savedChats = [
+          ChatSession(
+            id: 'welcome',
+            name: 'AnomChat',
+            isSaved: true,
+            isPinned: true,
+            unread: 1,
+            messages: [{'text': 'Добро пожаловать в AnomChat! Теперь все ваши чаты, ник и настройки сохраняются навсегда.', 'isMe': false, 'time': '20:05'}],
+          ),
+        ];
+      }
+    });
+  }
+
+  Future<void> _saveData() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString('userNick', _userNick);
+    await p.setInt('avatarColor', _avatarColorVal);
+    if (_avatarPath != null) {
+      await p.setString('avatarPath', _avatarPath!);
+    } else {
+      await p.remove('avatarPath');
+    }
+    await p.setString('savedChats', jsonEncode(savedChats.map((c) => c.toJson()).toList()));
+  }
 
   String _now() {
     final t = TimeOfDay.now();
@@ -80,9 +156,11 @@ class _MainNavigationState extends State<MainNavigation> {
     Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(
       session: s,
       now: _now,
+      onChanged: _saveData,
       onSaveContact: (c) {
         if (!savedChats.any((x) => x.id == c.id)) {
           setState(() { c.isSaved = true; savedChats.add(c); });
+          _saveData();
         }
       },
     )));
@@ -90,7 +168,10 @@ class _MainNavigationState extends State<MainNavigation> {
 
   Future<void> _pickAvatar() async {
     final p = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (p != null) setState(() => _avatarImage = File(p.path));
+    if (p != null) {
+      setState(() => _avatarPath = p.path);
+      _saveData();
+    }
   }
 
   void _editNick() {
@@ -100,11 +181,14 @@ class _MainNavigationState extends State<MainNavigation> {
       title: const Text('Имя пользователя'),
       content: TextField(controller: c, maxLength: 20, decoration: const InputDecoration(hintText: 'Введите ник')),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена', style: TextStyle(color: Color(0xFF6AB2F2)))),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text('Отмена', style: TextStyle(color: ChatStyle.accent))),
         TextButton(onPressed: () {
-          if (c.text.trim().isNotEmpty) setState(() => _userNick = c.text.trim());
+          if (c.text.trim().isNotEmpty) {
+            setState(() => _userNick = c.text.trim());
+            _saveData();
+          }
           Navigator.pop(context);
-        }, child: const Text('Сохранить', style: TextStyle(color: Color(0xFF6AB2F2)))),
+        }, child: Text('Сохранить', style: TextStyle(color: ChatStyle.accent))),
       ],
     ));
   }
@@ -204,7 +288,8 @@ class _MainNavigationState extends State<MainNavigation> {
           ),
           onTap: () async {
             setState(() => chat.unread = 0);
-            await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(session: chat, now: _now, onSaveContact: (_) {})));
+            _saveData();
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => ChatScreen(session: chat, now: _now, onChanged: _saveData, onSaveContact: (_) {})));
             setState(() {});
           },
         );
@@ -213,12 +298,6 @@ class _MainNavigationState extends State<MainNavigation> {
   }
 
   Widget _buildChatSettings() {
-    final themes = [
-      {'name': 'Классика', 'bubble': const Color(0xFF2B5278), 'bg': const Color(0xFF0E1621), 'accent': const Color(0xFF6AB2F2)},
-      {'name': 'Графит', 'bubble': const Color(0xFF3A3F47), 'bg': const Color(0xFF121417), 'accent': const Color(0xFF90CAF9)},
-      {'name': 'Изумруд', 'bubble': const Color(0xFF1E5641), 'bg': const Color(0xFF0B1914), 'accent': const Color(0xFF4ADE80)},
-      {'name': 'Индиго', 'bubble': const Color(0xFF433878), 'bg': const Color(0xFF13111C), 'accent': const Color(0xFFA78BFA)},
-    ];
     return ListView(children: [
       Container(
         color: const Color(0xFF212D3B),
@@ -234,7 +313,7 @@ class _MainNavigationState extends State<MainNavigation> {
             max: 20,
             divisions: 7,
             activeColor: ChatStyle.accent,
-            onChanged: (v) => setState(() => ChatStyle.fontSize = v),
+            onChanged: (v) { setState(() => ChatStyle.fontSize = v); ChatStyle.save(); },
           ),
         ]),
       ),
@@ -272,30 +351,27 @@ class _MainNavigationState extends State<MainNavigation> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Цветовая тема чатов', style: TextStyle(color: ChatStyle.accent, fontWeight: FontWeight.w600)),
           const SizedBox(height: 12),
-          Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: themes.map((t) {
-            final selected = ChatStyle.myBubble == t['bubble'];
+          Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: List.generate(ChatStyle.themes.length, (idx) {
+            final t = ChatStyle.themes[idx];
+            final selected = ChatStyle.themeIndex == idx;
             return GestureDetector(
-              onTap: () => setState(() {
-                ChatStyle.myBubble = t['bubble'] as Color;
-                ChatStyle.chatBg = t['bg'] as Color;
-                ChatStyle.accent = t['accent'] as Color;
-              }),
+              onTap: () { setState(() => ChatStyle.themeIndex = idx); ChatStyle.save(); },
               child: Column(children: [
                 Container(
                   width: 54,
                   height: 38,
                   decoration: BoxDecoration(
-                    color: t['bg'] as Color,
+                    color: Color(t['bg']),
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: selected ? ChatStyle.accent : Colors.white24, width: selected ? 2.5 : 1),
                   ),
-                  child: Center(child: Container(width: 28, height: 14, decoration: BoxDecoration(color: t['bubble'] as Color, borderRadius: BorderRadius.circular(6)))),
+                  child: Center(child: Container(width: 28, height: 14, decoration: BoxDecoration(color: Color(t['bubble']), borderRadius: BorderRadius.circular(6)))),
                 ),
                 const SizedBox(height: 6),
-                Text(t['name'] as String, style: TextStyle(fontSize: 12, color: selected ? ChatStyle.accent : Colors.white70)),
+                Text(t['name'], style: TextStyle(fontSize: 12, color: selected ? ChatStyle.accent : Colors.white70)),
               ]),
             );
-          }).toList()),
+          })),
         ]),
       ),
       const SizedBox(height: 10),
@@ -309,17 +385,18 @@ class _MainNavigationState extends State<MainNavigation> {
               Text('${ChatStyle.radius.toInt()}', style: TextStyle(color: ChatStyle.accent)),
             ]),
           ),
-          Slider(value: ChatStyle.radius, min: 4, max: 20, divisions: 8, activeColor: ChatStyle.accent, onChanged: (v) => setState(() => ChatStyle.radius = v)),
+          Slider(value: ChatStyle.radius, min: 4, max: 20, divisions: 8, activeColor: ChatStyle.accent, onChanged: (v) { setState(() => ChatStyle.radius = v); ChatStyle.save(); }),
           const Divider(color: Color(0xFF17212B), height: 1),
-          SwitchListTile(title: const Text('Отправка по клавише Enter'), value: ChatStyle.sendByEnter, activeColor: ChatStyle.accent, onChanged: (v) => setState(() => ChatStyle.sendByEnter = v)),
+          SwitchListTile(title: const Text('Отправка по клавише Enter'), value: ChatStyle.sendByEnter, activeColor: ChatStyle.accent, onChanged: (v) { setState(() => ChatStyle.sendByEnter = v); ChatStyle.save(); }),
           const Divider(color: Color(0xFF17212B), height: 1),
-          SwitchListTile(title: const Text('Анимации интерфейса'), value: ChatStyle.animations, activeColor: ChatStyle.accent, onChanged: (v) => setState(() => ChatStyle.animations = v)),
+          SwitchListTile(title: const Text('Анимации интерфейса'), value: ChatStyle.animations, activeColor: ChatStyle.accent, onChanged: (v) { setState(() => ChatStyle.animations = v); ChatStyle.save(); }),
         ]),
       ),
     ]);
   }
   Widget _buildAccount() {
-    final colors = [const Color(0xFF5288C1), const Color(0xFF46A758), const Color(0xFFE56B6F), const Color(0xFFD9822B), const Color(0xFF8E6CEF)];
+    final colors = [0xFF5288C1, 0xFF46A758, 0xFFE56B6F, 0xFFD9822B, 0xFF8E6CEF];
+    final hasFile = _avatarPath != null && File(_avatarPath!).existsSync();
     return SingleChildScrollView(
       child: Column(children: [
         Container(
@@ -331,9 +408,9 @@ class _MainNavigationState extends State<MainNavigation> {
               onTap: _pickAvatar,
               child: CircleAvatar(
                 radius: 48,
-                backgroundColor: _avatarColor,
-                backgroundImage: _avatarImage != null ? FileImage(_avatarImage!) : null,
-                child: _avatarImage == null ? Text(_userNick[0].toUpperCase(), style: const TextStyle(fontSize: 36, color: Colors.white, fontWeight: FontWeight.bold)) : null,
+                backgroundColor: Color(_avatarColorVal),
+                backgroundImage: hasFile ? FileImage(File(_avatarPath!)) : null,
+                child: !hasFile ? Text(_userNick[0].toUpperCase(), style: const TextStyle(fontSize: 36, color: Colors.white, fontWeight: FontWeight.bold)) : null,
               ),
             ),
             const SizedBox(height: 12),
@@ -342,8 +419,8 @@ class _MainNavigationState extends State<MainNavigation> {
             Text('в сети', style: TextStyle(color: ChatStyle.accent, fontSize: 13)),
             TextButton.icon(onPressed: _pickAvatar, icon: Icon(Icons.add_a_photo, color: ChatStyle.accent, size: 18), label: Text('Выбрать фотографию', style: TextStyle(color: ChatStyle.accent))),
             Row(mainAxisAlignment: MainAxisAlignment.center, children: colors.map((c) => GestureDetector(
-              onTap: () => setState(() { _avatarImage = null; _avatarColor = c; }),
-              child: Container(margin: const EdgeInsets.symmetric(horizontal: 6), width: 28, height: 28, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+              onTap: () { setState(() { _avatarPath = null; _avatarColorVal = c; }); _saveData(); },
+              child: Container(margin: const EdgeInsets.symmetric(horizontal: 6), width: 28, height: 28, decoration: BoxDecoration(color: Color(c), shape: BoxShape.circle)),
             )).toList()),
           ]),
         ),
@@ -365,8 +442,9 @@ class _MainNavigationState extends State<MainNavigation> {
 class ChatScreen extends StatefulWidget {
   final ChatSession session;
   final String Function() now;
+  final VoidCallback onChanged;
   final Function(ChatSession) onSaveContact;
-  const ChatScreen({super.key, required this.session, required this.now, required this.onSaveContact});
+  const ChatScreen({super.key, required this.session, required this.now, required this.onChanged, required this.onSaveContact});
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -375,7 +453,11 @@ class _ChatScreenState extends State<ChatScreen> {
   final _ctrl = TextEditingController();
   void _send() {
     if (_ctrl.text.trim().isEmpty) return;
-    setState(() { widget.session.messages.add({'text': _ctrl.text.trim(), 'isMe': true, 'time': widget.now()}); _ctrl.clear(); });
+    setState(() {
+      widget.session.messages.add({'text': _ctrl.text.trim(), 'isMe': true, 'time': widget.now()});
+      _ctrl.clear();
+    });
+    widget.onChanged();
   }
   @override
   Widget build(BuildContext context) {
